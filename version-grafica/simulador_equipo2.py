@@ -1,4 +1,4 @@
-# Simulador de Sistemas Operativos: motor y presentación por consola.
+# Simulador de Sistemas Operativos: motor (Simulador) y presentación por consola.
 from operator import attrgetter, itemgetter
 from copy import deepcopy 
 from contextlib import redirect_stdout
@@ -13,10 +13,9 @@ class Proceso:
     self.tamano = tamano
     self.estado = estado
     self.TR = 0.
+    self.tFinalizacion = None
     self.TE = 0.
-    """ NOTA: El TR se calcula restando el tiempo de arribo original del proceso y exactamente el tiempo en que termina; 
-  Es decir, que tambien incluye el tiempo que pasa esperando ANTES de ingresar a LISTOS (o listos y suspendidos) por el limite impuesto del GM = 5, el cual no deja que ingrese un proceso por mas que ya haya arribado. 
-  En cambio, el TE, se calcula tomando en cuenta solo el tiempo que pasa esperando en la cola listos y la de suspendidos. Tal como dice en la teoria de la catedra."""
+    # TE acumula solo la espera en Listos. TR = TE + TI original.
 
 # Colas y CPU compartidas por las funciones del simulador.
 nuevos = []
@@ -26,9 +25,11 @@ terminados = []
 
 ejecucion = { "enUso": False, "procEjecutandose": None }
 
+#------------------------Funciones para la correcta operación del Simulador-------------------------------------------------------------
+
 
 def _leerTextoProcesos(nombreArchivo):
-  # Lee UTF-8 con BOM opcional; admite Windows-1252 para archivos anteriores.
+  # Lee y devuelve el contenido del archivo; si no puede interpretarlo como UTF-8, lo intenta como Windows-1252.
   try:
     with open(nombreArchivo, "r", encoding="utf-8-sig") as archivo:
       return archivo.read()
@@ -85,12 +86,14 @@ def crearArchivoProcesos():
   print(f"Procesos guardados en: {nombreArchivo} \n")
   return nombreArchivo
 
+#-------------- Control de Errores ----------
+
 def validarRegistro(campos, identificadores=()):
   #Valida los campos de cada proceso: ID, TA, TI y tamaño; devuelve datos normalizados y todos los motivos.
   if len(campos) != 4:
     return None, ["se requieren exactamente cuatro campos: ID TA TI tamaño."]
   identificador = campos[0].strip() if isinstance(campos[0], str) else ""
-  motivos = []
+  motivos = [] # lista de mensajes que explican por qué los datos del proceso no son válidos. 
   if not isinstance(campos[0], str):
     motivos.append("el identificador del proceso debe ser un texto.")
   elif not identificador:
@@ -102,9 +105,9 @@ def validarRegistro(campos, identificadores=()):
                                ("TI", "tiempo de irrupción", campos[2]),
                                ("tamano", "tamaño", campos[3])):
     try:
-      if isinstance(valor, bool) or not isinstance(valor, (str, int)):
+      if isinstance(valor, bool) or not isinstance(valor, (str, int)): #verifica el tipo de dato
         raise ValueError
-      valores[clave] = int(valor)
+      valores[clave] = int(valor) 
     except ValueError:
       motivos.append(f"el {nombre} debe ser un número entero.")
   if "TA" in valores and valores["TA"] < 0:
@@ -125,7 +128,7 @@ def formatearInformeCarga(carga):
   #Presentación de diagnósticos: procesos aceptados, rechazados; cada línea cuenta como un registro, aunque tenga varios errores. 
   resumen = carga["resumen"]
   lineas = ["Formato: ID TA TI tamaño (KB).",
-            f"Procesos cargados: {resumen['aceptados']}. Procesos rechazados: {resumen['rechazados']}. "
+            f"Procesos cargados: {resumen['aceptados']}. Registros rechazados: {resumen['rechazados']}. "
             f"No procesados por límite: {resumen['noProcesados']}."]
   if carga["procesos"]:
     lineas.append("Aceptados: " + ", ".join(p["id"] for p in carga["procesos"]) + ".")
@@ -138,13 +141,48 @@ def formatearInformeCarga(carga):
   for omitido in carga["noProcesados"]:
     ident = f" (ID: {omitido['id']})" if omitido["id"] else ""
     lineas.append(f"Línea {omitido['linea']}{ident}: no se procesó porque ya se alcanzó "
-                  "el máximo de procesos válidos; no se validó este proceso.")
+                  "el máximo de procesos válidos; no se validó este registro.")
   return "\n".join(lineas)
 
+def cargarProcesosArchivo(nombreArchivo, limite=10, identificadores=()):
+  # Valida los procesos del archivo .txt. Pasado el límite de 10 procesos, las lineas restantes se anotan como "no procesadas".
+  limite = max(0, min(10, limite))
+  aceptados = []
+  errores = []
+  noProcesados = []
+  ids = set(identificadores) # Guarda los IDs existentes y los aceptados para detectar duplicados.
+  with StringIO(_leerTextoProcesos(nombreArchivo)) as archivo:
+    for numero, linea in enumerate(archivo, 1):
+      linea = linea.strip()
+      if not linea:
+        continue
+      campos = linea.split(",") if "," in linea else linea.split()
+      identificador = campos[0].strip() or None
+      if len(aceptados) >= limite:
+        noProcesados.append({"linea": numero, "id": identificador})
+        continue
+      datos, motivos = validarRegistro(campos, ids)
+      if motivos:
+        errores.append({"linea": numero, "id": identificador, "motivos": motivos})
+        continue
+      ids.add(datos["id"])
+      aceptados.append(vars(Proceso(datos["id"], datos["TA"], datos["TI"], datos["tamano"], "nuevo")).copy())
+  aceptados.sort(key=lambda p: (p["TA"], p["TI"]))
+  carga = {
+    "procesos": aceptados,
+    "errores": errores,
+    "noProcesados": noProcesados,
+    "resumen": {"aceptados": len(aceptados), "rechazados": len(errores),
+                "noProcesados": len(noProcesados)},
+  }
+  carga["mensajes"] = formatearInformeCarga(carga)
+  return carga
+
+#------------------------------Para el Flujo del Simulador--------------------------------
 
 def cargarNuevos(nombreArchivo, colaNuevos):
   # Una vez procesado el archivo, carga los procesos a la cola de nuevos.
-  # Carga por consola con la misma validación utilizada por la interfaz gráfica.
+  # El proceso de carga y validacion de registros (procesos) es el mismo en consola y en la interfaz gráfica.
   global cantProcesos
   try:
     carga = cargarProcesosArchivo(nombreArchivo, limite=max(0, 10 - cantProcesos),
@@ -335,6 +373,7 @@ def LiberarMemoria(fproceso, memoria):
 
 #-----------------------------------------Fin MEMORIA-----------------------------------------------------
 
+
 def CargarListosYSuspendidos(fProceso, colaActual):
   #inserta el proceso en la cola de suspendidos, actualizando su estado.
   estadoAnterior = fProceso.estado
@@ -403,7 +442,8 @@ def TerminarProceso(proceso, fMemoria):
     GM -= 1
     estadoAnterior = proceso.estado
     proceso.estado = "terminado"
-    proceso.TR = tActual - proceso.TA 
+    proceso.TR = proceso.TE + proceso.resguardoTI
+    proceso.tFinalizacion = tActual
     terminados.append(proceso)
     ejecucion["enUso"] = False
     ejecucion["procEjecutandose"] = None
@@ -414,7 +454,8 @@ def TerminarProceso(proceso, fMemoria):
   return fMemoria, disponibleEnMemoria
 
 def DisminuirTI(colaEjecucion, fMemoria, disponibleEnMemoria ):
-  #Luego de haber incrementado el tiempo actual, disminuyo el TI del proceso ejecutandose
+  # Luego de haber incrementado el tiempo actual, si hay un proceso en CPU, disminuyo el TI en 1. 
+  # Al llegar a cero, TerminarProceso registra el reloj, calcula TR y libera memoria.
   fProceso  = colaEjecucion["procEjecutandose"]
   fProceso.TI -=1
   _registrarEvento("ejecucion_cpu", proceso=fProceso.id, inicio=tActual - 1,
@@ -447,13 +488,11 @@ def CalcularRendimientoSistema (colaTerminados, tActual):
 
 
 def AumentarTiempo(colaListos, colaSuspendidos):
-  #Avanza el reloj y acumula TE solo para listos y suspendidos, sin incluir nuevos.
+  #Avanza el reloj y acumula TE solo para listos, sin incluir nuevos ni suspendidos.
   global tActual
   tActual +=1
 
   for proc in colaListos:
-    proc.TE += 1
-  for proc in colaSuspendidos:
     proc.TE += 1
 
 def informacion():
@@ -467,19 +506,17 @@ SRTF expropia únicamente si un listo tiene menor TI restante que la CPU.
 Carga: hasta 10 procesos válidos desde un archivo o mediante ingreso manual.
 Formato: ID TA TI tamaño, separado por espacios o comas. Ejemplo: P1 0 20 180.
 Las rutas pueden ser absolutas o relativas a la carpeta de ejecución.
-Archivo de ejemplo: procesos.txt.
+Archivo de ejemplo: procesos.txt
 
 Estados: nuevo, listo, suspendido, en ejecución y terminado.
 TA: tiempo de arribo. 
 TI: tiempo de CPU original o restante según la vista.
-TR: tiempo de finalización - TA.
-TE: espera acumulada en listos y suspendidos; no incluye permanencia en nuevos.
+TR: TE + TI original.
+TE: espera acumulada en listos; no incluye permanencia en nuevos ni suspendidos.
 GM: grado de multiprogramación; procesos en listos, suspendidos y ejecución; máximo de 5.
 
 Al finalizar se informan TE, TR y rendimiento por unidad de tiempo simulado.
-Para ejecutar por: 
-  Consola: python simulador_equipo2.py. 
-  Interfaz gráfica: python main_gui.py.
+
 """)
   salir = input("Presione Enter para volver al menú: ")
   if salir == "":
@@ -487,150 +524,7 @@ Para ejecutar por:
   return False
 
 
-# Estado inicial; reiniciarSimulacion() restablece estos valores.
-cantProcesos = 0
-tActual = 0
-GM = 0
-fragmentacion = []
-procesoActual = None
-procFinalizado = False
-
-
-_eventosIteracion = []
-_secuenciaEvento = 0
-_registrandoEventos = False
-_procesosArribados = set()
-
-#-------------funciones utilizadas para la interfaz grafica. No afectan el funcionamiento del simulador. ---------------------------------
-def _registrarEvento(tipo, **datos):
-  global _secuenciaEvento
-  if not _registrandoEventos:
-    return
-  _secuenciaEvento += 1
-  _eventosIteracion.append({
-    "tipo": tipo,
-    "tiempo": tActual,
-    "secuencia": _secuenciaEvento,
-    **deepcopy(datos),
-  })
-
-
-def _registrarCambioEstado(proceso, estadoAnterior):
-  colas = {
-    "nuevo": "nuevos",
-    "listo": "listos",
-    "suspendido": "listosSuspendidos",
-    "ejecutandose": "ejecucion",
-    "terminado": "terminados",
-  }
-  _registrarEvento("cambio_estado", proceso=proceso.id,
-                   estadoAnterior=estadoAnterior, estadoNuevo=proceso.estado,
-                   colaOrigen=colas.get(estadoAnterior),
-                   colaDestino=colas.get(proceso.estado))
-
-
-def obtenerEventos():
-  #Devuelve copias de los eventos de la última iteración, sin consumirlos.
-  return deepcopy(_eventosIteracion)
-
-
-def reiniciarSimulacion():
-  #Restablece reloj, CPU, colas, memoria, contadores y eventos.
-  global cantProcesos, tActual, GM, contadorIDparticion, disponibleEnMemoria
-  global procesoActual, procFinalizado, _secuenciaEvento, _registrandoEventos
-  nuevos.clear()
-  listos.clear()
-  listosSuspendidos.clear()
-  terminados.clear()
-  ejecucion.clear()
-  ejecucion.update({"enUso": False, "procEjecutandose": None})
-  memoria[:] = [{"id": 1, "comienzo": 0, "tamanio": 450, "procesoAsignado": None}]
-  fragmentacion.clear()
-  cantProcesos = 0
-  tActual = 0
-  GM = 0
-  contadorIDparticion = 2
-  disponibleEnMemoria = 450
-  procesoActual = None
-  procFinalizado = False
-  _eventosIteracion.clear()
-  _procesosArribados.clear()
-  _secuenciaEvento = 0
-  _registrandoEventos = False
-
-
-
-def obtenerEstado():
-  #Devuelve una instantánea independiente del estado y del orden de las colas.
-  def copiarProceso(proceso):
-    if proceso is None:
-      return None
-    return {
-      "id": proceso.id,
-      "TA": proceso.TA,
-      "TI": proceso.TI,
-      "resguardoTI": proceso.resguardoTI,
-      "tamano": proceso.tamano,
-      "estado": proceso.estado,
-      "TR": proceso.TR,
-      "TE": proceso.TE,
-    }
-
-  return {
-    "tActual": tActual,
-    "cantProcesos": cantProcesos,
-    "GM": GM,
-    "disponibleEnMemoria": disponibleEnMemoria,
-    "ejecucion": {
-      "enUso": ejecucion["enUso"],
-      "procEjecutandose": copiarProceso(ejecucion["procEjecutandose"]),
-    },
-    "colas": {
-      "nuevos": [copiarProceso(p) for p in nuevos],
-      "listos": [copiarProceso(p) for p in listos],
-      "listosSuspendidos": [copiarProceso(p) for p in listosSuspendidos],
-      "terminados": [copiarProceso(p) for p in terminados],
-    },
-    "memoria": [particion.copy() for particion in memoria],
-    "fragmentacion": [particion.copy() for particion in fragmentacion],
-  }
-
-#------------------------Funciones para el flujo principal del Simulador-------------------------------------------------------------
-
-def cargarProcesosArchivo(nombreArchivo, limite=10, identificadores=()):
-  # Valida los procesos del archivo .txt. Pasado el límite, las lineas restantes se anotan como "no procesadas".
-  limite = max(0, min(10, limite))
-  aceptados = []
-  errores = []
-  noProcesados = []
-  ids = set(identificadores) # Guarda los IDs existentes y los aceptados para detectar duplicados.
-  with StringIO(_leerTextoProcesos(nombreArchivo)) as archivo:
-    for numero, linea in enumerate(archivo, 1):
-      linea = linea.strip()
-      if not linea:
-        continue
-      campos = linea.split(",") if "," in linea else linea.split()
-      identificador = campos[0].strip() or None
-      if len(aceptados) >= limite:
-        noProcesados.append({"linea": numero, "id": identificador})
-        continue
-      datos, motivos = validarRegistro(campos, ids)
-      if motivos:
-        errores.append({"linea": numero, "id": identificador, "motivos": motivos})
-        continue
-      ids.add(datos["id"])
-      aceptados.append(vars(Proceso(datos["id"], datos["TA"], datos["TI"], datos["tamano"], "nuevo")).copy())
-  aceptados.sort(key=lambda p: (p["TA"], p["TI"]))
-  carga = {
-    "procesos": aceptados,
-    "errores": errores,
-    "noProcesados": noProcesados,
-    "resumen": {"aceptados": len(aceptados), "rechazados": len(errores),
-                "noProcesados": len(noProcesados)},
-  }
-  carga["mensajes"] = formatearInformeCarga(carga)
-  return carga
-
+#-----------Funciones de inicialización y control del flujo de la simulación------------
 
 def iniciarSimulacion(procesos):
   # Valida la lista de procesos y ordena hasta diez procesos, inicia la simulación y devuelve su estado inicial.
@@ -717,6 +611,120 @@ def ejecutarIteracion(mostrarConsola=True):
         PresentacionDeSalida()
   finally:
     _registrandoEventos = False
+
+
+#----------------------------------------------------------------
+
+# Estado inicial; reiniciarSimulacion() restablece estos valores.
+cantProcesos = 0
+tActual = 0
+GM = 0
+fragmentacion = []
+procesoActual = None
+procFinalizado = False
+
+
+_eventosIteracion = []
+_secuenciaEvento = 0
+_registrandoEventos = False
+_procesosArribados = set()
+
+
+
+#-------------Funciones utilizadas para la interfaz grafica. No afectan el funcionamiento del simulador. ---------------------------------
+def _registrarEvento(tipo, **datos):
+  global _secuenciaEvento
+  if not _registrandoEventos:
+    return
+  _secuenciaEvento += 1
+  _eventosIteracion.append({
+    "tipo": tipo,
+    "tiempo": tActual,
+    "secuencia": _secuenciaEvento,
+    **deepcopy(datos),
+  })
+
+
+def _registrarCambioEstado(proceso, estadoAnterior):
+  colas = {
+    "nuevo": "nuevos",
+    "listo": "listos",
+    "suspendido": "listosSuspendidos",
+    "ejecutandose": "ejecucion",
+    "terminado": "terminados",
+  }
+  _registrarEvento("cambio_estado", proceso=proceso.id,
+                   estadoAnterior=estadoAnterior, estadoNuevo=proceso.estado,
+                   colaOrigen=colas.get(estadoAnterior),
+                   colaDestino=colas.get(proceso.estado))
+
+
+def obtenerEventos():
+  #Devuelve copias de los eventos de la última iteración, sin consumirlos.
+  return deepcopy(_eventosIteracion)
+
+
+def reiniciarSimulacion():
+  #Restablece reloj, CPU, colas, memoria, contadores y eventos.
+  global cantProcesos, tActual, GM, contadorIDparticion, disponibleEnMemoria
+  global procesoActual, procFinalizado, _secuenciaEvento, _registrandoEventos
+  nuevos.clear()
+  listos.clear()
+  listosSuspendidos.clear()
+  terminados.clear()
+  ejecucion.clear()
+  ejecucion.update({"enUso": False, "procEjecutandose": None})
+  memoria[:] = [{"id": 1, "comienzo": 0, "tamanio": 450, "procesoAsignado": None}]
+  fragmentacion.clear()
+  cantProcesos = 0
+  tActual = 0
+  GM = 0
+  contadorIDparticion = 2
+  disponibleEnMemoria = 450
+  procesoActual = None
+  procFinalizado = False
+  _eventosIteracion.clear()
+  _procesosArribados.clear()
+  _secuenciaEvento = 0
+  _registrandoEventos = False
+
+
+
+def obtenerEstado():
+  #Devuelve una instantánea independiente del estado y del orden de las colas.
+  def copiarProceso(proceso):
+    if proceso is None:
+      return None
+    return {
+      "id": proceso.id,
+      "TA": proceso.TA,
+      "TI": proceso.TI,
+      "resguardoTI": proceso.resguardoTI,
+      "tamano": proceso.tamano,
+      "estado": proceso.estado,
+      "TR": proceso.TR,
+      "TE": proceso.TE,
+      "tFinalizacion": proceso.tFinalizacion,
+    }
+
+  return {
+    "tActual": tActual,
+    "cantProcesos": cantProcesos,
+    "GM": GM,
+    "disponibleEnMemoria": disponibleEnMemoria,
+    "ejecucion": {
+      "enUso": ejecucion["enUso"],
+      "procEjecutandose": copiarProceso(ejecucion["procEjecutandose"]),
+    },
+    "colas": {
+      "nuevos": [copiarProceso(p) for p in nuevos],
+      "listos": [copiarProceso(p) for p in listos],
+      "listosSuspendidos": [copiarProceso(p) for p in listosSuspendidos],
+      "terminados": [copiarProceso(p) for p in terminados],
+    },
+    "memoria": [particion.copy() for particion in memoria],
+    "fragmentacion": [particion.copy() for particion in fragmentacion],
+  }
 
 
 #---------------------------------------------------------------------------------------------------------------

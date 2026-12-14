@@ -170,10 +170,12 @@ transitorias que no consumen CPU.
 
 Las estadísticas se obtienen de las funciones del motor:
 
-- **TR:** tiempo desde el arribo hasta la finalización: `TR = finalización − TA`.
-- **TE:** `tiempo en Listos + tiempo en Listos/Suspendidos`. No aumenta en
-  Nuevos, Ejecución ni Terminado. Excluir Nuevos es una decisión del equipo;
-  por ese motivo no siempre coincide con `TR − TI original`.
+- **TE** suma únicamente los intervalos en Listos, incluidos los posteriores
+  a una expropiación. Excluye Nuevos, Listos/Suspendidos y Ejecución.
+- **TR** se calcula como `TE + TI original`. El motor conserva el TI inicial en `resguardoTI`.
+- **Finalización** muestra el reloj real que el motor guarda en `tFinalizacion`
+  al completar la última unidad de CPU. La espera en Nuevos y Listos/Suspendidos
+  retrasa ese instante sin aumentar TE ni TR.
 - **Rendimiento:** procesos terminados divididos por tiempo total simulado,
   incluida la inactividad de CPU.
 
@@ -254,28 +256,28 @@ y simulación.
 Una comprobación de optimización verifica que cien redibujados estables de RAM
 no crean elementos nuevos de Canvas. Mide trabajo evitado, no FPS.
 
-Resultados de referencia conservados:
+Las pruebas reconstruyen la espera contando las unidades sin CPU entre la
+asignación de memoria y el fin del último intervalo de ejecución. Usan las
+secuencias de CPU y asignaciones originales de los seis lotes.
 
 | Lote | Terminados | Tiempo final | TE promedio | TR promedio | Rendimiento |
 |---|---:|---:|---:|---:|---:|
 | 1 | 5 | 22 | 0,4 | 2,6 | 0,227273 |
-| 2 | 5 | 56 | 14 | 25,2 | 0,089286 |
-| 3 | 8 | 55 | 12,125 | 19,375 | 0,145455 |
-| 4 | 10 | 56 | 9,5 | 15,9 | 0,178571 |
+| 2 | 5 | 56 | 11,8 | 23 | 0,089286 |
+| 3 | 8 | 55 | 11,375 | 18,25 | 0,145455 |
+| 4 | 10 | 56 | 8,5 | 14,1 | 0,178571 |
 | 5 | 2 | 9 | 1,5 | 6 | 0,222222 |
-| 6 | 10 | 45 | 11,3 | 19,3 | 0,222222 |
+| 6 | 10 | 45 | 8,1 | 12,6 | 0,222222 |
 
 ## Alcance y limitaciones conocidas
 
 La validación de archivos ya rechaza TI no positivo, TA negativo, tamaños fuera
-de rango e identificadores vacíos o duplicados. Estas correcciones corresponden
-solo a la entrada de datos y a la inicialización; las reglas de SRTF, Best Fit y
-las fórmulas permanecen intactas. Las funciones internas de bajo nivel requieren
+de rango e identificadores vacíos o duplicados. Las funciones internas de bajo nivel requieren
 procesos válidos y no deben utilizarse para eludir el cargador o la inicialización.
 
-El criterio de TE está confirmado: P8 del lote 3 tiene TE=6; los tres tiempos
-adicionales transcurridos en Nuevos forman parte de TR, pero no de TE. Esta
-diferencia es intencional y no constituye un error pendiente.
+En el lote 3, P8 arriba en t=4, pasa tres unidades en Nuevos y seis en
+Listos/Suspendidos. Ejecuta de t=13 a t=18 sin esperar en Listos.
+Por eso TE = 0, TR = 5 y la finalización real es t=18.
 
 El menú informa las opciones no numéricas y permite reintentarlas sin cerrar el
 programa. Los fallos de guardado y los errores internos de simulación se informan

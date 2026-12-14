@@ -275,6 +275,10 @@ class PruebasInterfaz(unittest.TestCase):
                 self.assertEqual((motor.tActual, *motor.CalcularPromediosTEyTR()), REFERENCIA[indice])
                 self.assertEqual(self.app.metricas["TE"].cget("text"), f"{REFERENCIA[indice][1]:.3f}")
                 self.assertEqual(len(self.app.tabla_estadisticas.get_children()), len(motor.terminados))
+                tabla = self.app.tabla_estadisticas
+                finales = {p: fin for _, fin, p in SECUENCIAS[indice]}
+                self.assertEqual({tabla.set(f, "proceso"): int(tabla.set(f, "fin"))
+                                  for f in tabla.get_children()}, finales)
                 self.assertEqual(len(self.app.tabla_memoria.get_children()), 2)
                 widgets = [id(w) for w in self.app.paneles_colas["terminados"].winfo_children()]
                 self.app.actualizar()

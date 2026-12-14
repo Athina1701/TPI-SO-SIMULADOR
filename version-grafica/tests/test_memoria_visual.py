@@ -9,8 +9,8 @@ import simulador_equipo2 as motor
 ARCHIVOS_LOTES = [Path(__file__).parent / "lotes" / f"lote{i}.txt" for i in range(1, 7)]
 LOTES = [";".join(" ".join(linea.split()[1:]) for linea in archivo.read_text().splitlines())
          for archivo in ARCHIVOS_LOTES]
-REFERENCIA = [(22, .4, 2.6), (56, 14, 25.2), (55, 12.125, 19.375),
-              (56, 9.5, 15.9), (9, 1.5, 6), (45, 11.3, 19.3)]
+REFERENCIA = [(22, .4, 2.6), (56, 11.8, 23), (55, 11.375, 18.25),
+              (56, 8.5, 14.1), (9, 1.5, 6), (45, 8.1, 12.6)]
 
 
 class CanvasPrueba:
