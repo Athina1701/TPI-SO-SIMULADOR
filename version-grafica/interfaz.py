@@ -297,7 +297,7 @@ class AplicacionSimulador(ctk.CTk):
             ("proceso", "Proceso", 110), ("TA", "Arribo", 90), ("TI", "TI original", 100),
             ("TE", "Espera", 90), ("TR", "Retorno", 90), ("fin", "Finalización", 100)], 5)
         tabla_stats.grid(row=2, column=0, sticky="ew")
-        self._etiqueta(estadisticas, "TE conserva el cálculo del motor: espera en listos y suspendidos.",
+        self._etiqueta(estadisticas, "TE = espera solo en Listos · TR = TE + TI original",
                        12, SECUNDARIO).grid(row=3, column=0, sticky="w", pady=8)
 
     def cargarArchivo(self, ruta=None):
@@ -812,7 +812,7 @@ class AplicacionSimulador(ctk.CTk):
             for widget in self.metricas.values():
                 widget.configure(text="—")
         self.metricas_label.configure(text=resumen, wraplength=650)
-        filas = [(p["id"], p["TA"], p["resguardoTI"], f"{p['TE']:g}", f"{p['TR']:g}", p["TA"] + p["TR"])
+        filas = [(p["id"], p["TA"], p["resguardoTI"], f"{p['TE']:g}", f"{p['TR']:g}", p["tFinalizacion"])
                  for p in sorted(terminados, key=lambda p: p["TA"])]
         self._actualizarTabla(self.tabla_estadisticas, filas)
 

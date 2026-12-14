@@ -37,11 +37,11 @@ ASIGNACIONES = [
 ]
 METRICAS = [
     "P1:0:2;P2:1:5;P3:0:1;P4:1:3;P5:0:2",
-    "P1:36:56;P2:0:2;P3:21:36;P4:11:21;P5:2:11",
-    "P1:18:28;P2:0:1;P3:28:40;P4:1:3;P5:40:55;P6:4:10;P7:0:4;P8:6:14",
-    "P1:36:56;P2:27:36;P3:1:5;P4:0:1;P5:2:4;P6:17:23;P7:2:5;P8:5:11;P9:0:5;P10:5:13",
+    "P1:25:45;P2:0:2;P3:21:36;P4:11:21;P5:2:11",
+    "P1:18:28;P2:0:1;P3:28:40;P4:1:3;P5:40:55;P6:4:10;P7:0:4;P8:0:5",
+    "P1:36:56;P2:27:36;P3:1:5;P4:0:1;P5:2:4;P6:17:23;P7:0:3;P8:2:7;P9:0:2;P10:0:4",
     "P1:0:5;P3:3:7",
-    "P1:9:14;P2:0:4;P3:5:8;P4:25:31;P5:2:4;P6:34:43;P7:8:15;P8:12:23;P9:4:17;P10:14:34",
+    "P1:9:14;P2:0:4;P3:5:8;P4:25:31;P5:2:4;P6:34:41;P7:0:4;P8:0:5;P9:0:3;P10:6:12",
 ]
 
 
@@ -116,6 +116,17 @@ class PruebasMotor(unittest.TestCase):
                 reales = sorted((e["proceso"], e["tiempo"], e["particion"]["comienzo"], e["particion"]["tamanio"])
                                 for e in eventos if e["tipo"] == "asignacion_memoria")
                 self.assertEqual(reales, esperadas)
+                # Desde su asignación hasta el fin, cada proceso está en Listos o CPU.
+                for pid, ingreso, _, _ in esperadas:
+                    cpu = {t for a, b, p in SECUENCIAS[i] if p == pid for t in range(a, b)}
+                    fin = max(cpu) + 1
+                    espera = len(set(range(ingreso, fin)) - cpu)
+                    proc = next(p for p in motor.terminados if p.id == pid)
+                    self.assertEqual((proc.TE, proc.TR, proc.resguardoTI, proc.tFinalizacion),
+                                     (espera, fin - ingreso, len(cpu), fin))
+                    self.assertEqual([(e["tiempo"], e["TE"], e["TR"]) for e in eventos
+                                      if e["tipo"] == "finalizacion" and e["proceso"] == pid],
+                                     [(fin, espera, fin - ingreso)])
                 esperadas_metricas = {p: (int(te), int(tr)) for p, te, tr in
                                       (fila.split(":") for fila in METRICAS[i].split(";"))}
                 self.assertEqual({p.id: (p.TE, p.TR) for p in motor.terminados}, esperadas_metricas)
@@ -224,15 +235,22 @@ class PruebasMotor(unittest.TestCase):
         self.assertEqual(len(motor.nuevos), 1)
         self.ejecutar()
         ultimo = next(p for p in motor.terminados if p.id == "P6")
-        self.assertEqual((ultimo.TE, ultimo.TR, ultimo.resguardoTI), (4, 6, 1))
-        self.assertNotEqual(ultimo.TE, ultimo.TR - ultimo.resguardoTI)
+        self.assertEqual((ultimo.TE, ultimo.TR, ultimo.resguardoTI), (4, 5, 1))
+        self.assertEqual(ultimo.TE, ultimo.TR - ultimo.resguardoTI)
+        self.assertEqual(ultimo.tFinalizacion, 6)
+        self.assertNotEqual(ultimo.tFinalizacion, ultimo.TA + ultimo.TR)
 
     def test_suspension_por_memoria_completa(self):
         preparar([(0, 2, 450), (0, 3, 1)])
         motor.ejecutarIteracion(mostrarConsola=False)
         self.assertEqual([p.id for p in motor.listosSuspendidos], ["P2"])
+        self.assertEqual(motor.listosSuspendidos[0].TE, 0)
+        self.assertIsNone(motor.listosSuspendidos[0].tFinalizacion)
         self.assertEqual(motor.disponibleEnMemoria, 0)
         self.ejecutar()
+        primero, segundo = motor.obtenerEstado()["colas"]["terminados"]
+        self.assertEqual(primero["tFinalizacion"], 2)
+        self.assertEqual((segundo["TE"], segundo["TR"], segundo["tFinalizacion"]), (0, 3, 5))
 
     def test_carga_separadores_vacios_y_registros_invalidos(self):
         carga = self.cargar("\nP1,0,2,1\n\nP2 1 3 450\nmal\nP3 x 1 2\nP4 0 1 451\nP5\t2\t1\t1\n")
